@@ -1,0 +1,556 @@
+--[[
+    Script: Menu V20 (FINAL)
+    - Nova Funcionalidade: Team Check List (Selecionar jogadores para ignorar)
+    - Alterações: Nomes dos botões "Aim FOV" e "Smoothness Aim" atualizados.
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- // CONFIGURAÇÕES PADRÃO
+local Settings = {
+    ESP = false,
+    Aimlock = false,
+    ShowFOV = false,
+    AWPState = false, 
+    FOVSize = 100,
+    WallCheck = true,
+    TeamCheck = true,
+    
+    SmoothAim = true,        
+    SmoothnessValue = 0.2,   
+    
+    UseRadiusSensi = false,  
+    RadiusSensi = 2.0,       
+    
+    NoRecoilSpread = false,
+    
+    -- Cores
+    BoxColor = Color3.fromRGB(170, 0, 255), 
+    FOVColor = Color3.fromRGB(0, 255, 0),
+    TextColor = Color3.fromRGB(255, 255, 255),
+    CrosshairColor = Color3.fromRGB(255, 0, 0) 
+}
+
+-- Lista de jogadores ignorados manualmente (Whitelist)
+local WhitelistedPlayers = {} 
+
+local OriginalMouseSensi = UserInputService.MouseDeltaSensitivity
+local ESPElements = {}
+local CurrentTarget = nil 
+
+-- // 1. CRIAÇÃO DA GUI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AimlockV20_Ultra"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true 
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+-- Círculo FOV
+local FOVCircle = Instance.new("Frame")
+FOVCircle.Name = "FOVRing"
+FOVCircle.Parent = ScreenGui
+FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+FOVCircle.Position = UDim2.new(0.5, 0, 0.5, 0) 
+FOVCircle.BackgroundTransparency = 1
+FOVCircle.Size = UDim2.fromOffset(Settings.FOVSize * 2, Settings.FOVSize * 2)
+FOVCircle.Visible = false
+FOVCircle.ZIndex = 1
+
+local FOVStroke = Instance.new("UIStroke")
+FOVStroke.Parent = FOVCircle
+FOVStroke.Color = Settings.FOVColor
+FOVStroke.Thickness = 2
+FOVStroke.Transparency = 0.3
+local FOVCorner = Instance.new("UICorner")
+FOVCorner.CornerRadius = UDim.new(1, 0)
+FOVCorner.Parent = FOVCircle
+
+-- --> NOVO: CROSSHAIR (AWP STATE - PEQUENO)
+local CrosshairDot = Instance.new("Frame")
+CrosshairDot.Name = "AWPCrosshair"
+CrosshairDot.Parent = ScreenGui
+CrosshairDot.AnchorPoint = Vector2.new(0.5, 0.5)
+CrosshairDot.Position = UDim2.new(0.5, 0, 0.5, 0) 
+CrosshairDot.Size = UDim2.new(0, 4, 0, 4) 
+CrosshairDot.BackgroundColor3 = Settings.CrosshairColor
+CrosshairDot.BorderSizePixel = 0
+CrosshairDot.Visible = false
+CrosshairDot.ZIndex = 100
+
+local CrosshairCorner = Instance.new("UICorner")
+CrosshairCorner.CornerRadius = UDim.new(1, 0)
+CrosshairCorner.Parent = CrosshairDot
+
+local CrosshairStroke = Instance.new("UIStroke")
+CrosshairStroke.Parent = CrosshairDot
+CrosshairStroke.Color = Color3.new(0,0,0)
+CrosshairStroke.Thickness = 1
+
+-- --> LABEL DE CONTAGEM DE INIMIGOS (POSIÇÃO 0.15)
+local EnemyCounter = Instance.new("TextLabel")
+EnemyCounter.Name = "EnemyCounter"
+EnemyCounter.Parent = ScreenGui 
+EnemyCounter.AnchorPoint = Vector2.new(0.5, 0)
+EnemyCounter.BackgroundTransparency = 1
+EnemyCounter.Size = UDim2.new(0, 200, 0, 40) 
+EnemyCounter.Position = UDim2.new(0.5, 0, 0.15, 0) 
+EnemyCounter.Font = Enum.Font.GothamBlack 
+EnemyCounter.Text = "ENEMIES: 0"
+EnemyCounter.TextColor3 = Color3.fromRGB(255, 50, 50) 
+EnemyCounter.TextStrokeTransparency = 0 
+EnemyCounter.TextSize = 24 
+EnemyCounter.Visible = false 
+
+-- >>> BOTÃO DE CONTROLE (OPEN/CLOSE) <<<
+local ToggleButton = Instance.new("TextButton")
+ToggleButton.Name = "ToggleButton"
+ToggleButton.Parent = ScreenGui
+ToggleButton.Size = UDim2.new(0, 60, 0, 30)
+ToggleButton.Position = UDim2.new(0.02, 0, 0.1, 0) 
+ToggleButton.BackgroundColor3 = Color3.fromRGB(0, 150, 0) 
+ToggleButton.Text = "OPEN"
+ToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleButton.Font = Enum.Font.GothamBlack
+ToggleButton.TextSize = 12
+ToggleButton.BorderSizePixel = 2
+ToggleButton.ZIndex = 10 
+
+-- >>> MENU PRINCIPAL <<<
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 250, 0, 580) -- Aumentado um pouco para caber o novo botão
+MainFrame.Position = UDim2.new(0.02, 0, 0.15, 0) 
+MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+MainFrame.BorderSizePixel = 2
+MainFrame.BorderColor3 = Settings.BoxColor
+MainFrame.Active = true
+MainFrame.Draggable = true 
+MainFrame.Visible = false 
+MainFrame.Parent = ScreenGui
+
+-- >>> MENU DA LISTA DE PLAYERS (TEAM CHECK LIST) <<<
+local TeamListFrame = Instance.new("Frame")
+TeamListFrame.Name = "TeamListFrame"
+TeamListFrame.Size = UDim2.new(0, 200, 0, 300)
+TeamListFrame.Position = UDim2.new(0.25, 0, 0.15, 0) -- Ao lado do menu principal
+TeamListFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+TeamListFrame.BorderSizePixel = 2
+TeamListFrame.BorderColor3 = Color3.fromRGB(255, 255, 0)
+TeamListFrame.Visible = false
+TeamListFrame.Parent = ScreenGui
+
+local TeamListScroll = Instance.new("ScrollingFrame")
+TeamListScroll.Parent = TeamListFrame
+TeamListScroll.Size = UDim2.new(1, -10, 1, -40)
+TeamListScroll.Position = UDim2.new(0, 5, 0, 35)
+TeamListScroll.BackgroundTransparency = 1
+TeamListScroll.ScrollBarThickness = 4
+
+local UIListLayout = Instance.new("UIListLayout")
+UIListLayout.Parent = TeamListScroll
+UIListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+UIListLayout.Padding = UDim.new(0, 5)
+
+local TeamListTitle = Instance.new("TextLabel")
+TeamListTitle.Text = "TEAM CHECK LIST"
+TeamListTitle.Size = UDim2.new(1, 0, 0, 30)
+TeamListTitle.BackgroundTransparency = 1
+TeamListTitle.TextColor3 = Color3.fromRGB(255, 255, 0)
+TeamListTitle.Font = Enum.Font.GothamBlack
+TeamListTitle.TextSize = 14
+TeamListTitle.Parent = TeamListFrame
+
+local TeamListClose = Instance.new("TextButton")
+TeamListClose.Text = "X"
+TeamListClose.Size = UDim2.new(0, 20, 0, 20)
+TeamListClose.Position = UDim2.new(1, -25, 0, 5)
+TeamListClose.BackgroundColor3 = Color3.fromRGB(150, 0, 0)
+TeamListClose.TextColor3 = Color3.new(1,1,1)
+TeamListClose.Parent = TeamListFrame
+TeamListClose.MouseButton1Click:Connect(function()
+    TeamListFrame.Visible = false
+end)
+
+
+-- Lógica Botão Principal
+ToggleButton.MouseButton1Click:Connect(function()
+    MainFrame.Visible = not MainFrame.Visible
+    if MainFrame.Visible then
+        ToggleButton.Text = "CLOSE"
+        ToggleButton.BackgroundColor3 = Color3.fromRGB(150, 0, 0) 
+    else
+        ToggleButton.Text = "OPEN"
+        ToggleButton.BackgroundColor3 = Color3.fromRGB(0, 150, 0) 
+        TeamListFrame.Visible = false -- Fecha a lista se fechar o menu
+    end
+end)
+
+local Title = Instance.new("TextLabel")
+Title.Text = "MENU V20 - PRO ESP"
+Title.Size = UDim2.new(1, 0, 0, 40)
+Title.Position = UDim2.new(0, 0, 0, 0)
+Title.BackgroundTransparency = 1
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.Font = Enum.Font.GothamBlack
+Title.TextSize = 14
+Title.Parent = MainFrame
+
+-- Funções GUI
+local function createButton(text, pos, callback)
+    local btn = Instance.new("TextButton")
+    btn.Parent = MainFrame
+    btn.Size = UDim2.new(0.9, 0, 0, 30) 
+    btn.Position = pos
+    btn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255, 80, 80)
+    btn.Font = Enum.Font.SourceSansBold
+    btn.TextSize = 16
+    btn.MouseButton1Click:Connect(function()
+        local result = callback()
+        -- Se o callback retornar nil, é porque é um botão de abrir janela, não toggle
+        if result ~= nil then
+            btn.Text = result and text:gsub("OFF", "ON") or text:gsub("ON", "OFF")
+            btn.TextColor3 = result and Color3.fromRGB(80, 255, 80) or Color3.fromRGB(255, 80, 80)
+        end
+    end)
+    return btn
+end
+
+local function createLabelInput(labelText, val, posY, callback)
+    local lbl = Instance.new("TextLabel", MainFrame)
+    lbl.Text = labelText
+    lbl.Size = UDim2.new(1, 0, 0, 20)
+    lbl.Position = UDim2.new(0, 0, posY, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.TextColor3 = Color3.fromRGB(200, 200, 200)
+    lbl.TextSize = 14
+
+    local ipt = Instance.new("TextBox", MainFrame)
+    ipt.Size = UDim2.new(0.9, 0, 0, 30)
+    ipt.Position = UDim2.new(0.05, 0, posY + 0.05, 0)
+    ipt.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+    ipt.TextColor3 = Settings.FOVColor
+    ipt.Text = tostring(val)
+    ipt.TextSize = 16
+    
+    ipt.FocusLost:Connect(function()
+        local n = tonumber(ipt.Text)
+        if n then callback(n) end
+    end)
+end
+
+-- // FUNÇÃO PARA ATUALIZAR LISTA DE JOGADORES NA JANELA 'TEAM CHECK LIST'
+local function UpdateTeamList()
+    -- Limpa lista antiga
+    for _, child in pairs(TeamListScroll:GetChildren()) do
+        if child:IsA("TextButton") then child:Destroy() end
+    end
+    
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local pBtn = Instance.new("TextButton")
+            pBtn.Parent = TeamListScroll
+            pBtn.Size = UDim2.new(1, 0, 0, 25)
+            pBtn.Font = Enum.Font.SourceSans
+            pBtn.TextSize = 14
+            pBtn.Text = player.Name
+            
+            -- Verifica se já está na whitelist
+            if WhitelistedPlayers[player.Name] then
+                pBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 0) -- Verde (Amigo/Ignorar)
+                pBtn.TextColor3 = Color3.new(1,1,1)
+            else
+                pBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 50) -- Cinza (Inimigo/Normal)
+                pBtn.TextColor3 = Color3.new(0.8,0.8,0.8)
+            end
+            
+            pBtn.MouseButton1Click:Connect(function()
+                if WhitelistedPlayers[player.Name] then
+                    WhitelistedPlayers[player.Name] = nil
+                    pBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+                else
+                    WhitelistedPlayers[player.Name] = true
+                    pBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 0)
+                end
+            end)
+        end
+    end
+    
+    -- Ajusta tamanho do scroll
+    TeamListScroll.CanvasSize = UDim2.new(0, 0, 0, #TeamListScroll:GetChildren() * 30)
+end
+
+-- // ITENS DO MENU
+createButton("ESP: OFF", UDim2.new(0.05, 0, 0.10, 0), function()
+    Settings.ESP = not Settings.ESP
+    
+    -- Controla visibilidade direta do contador
+    EnemyCounter.Visible = Settings.ESP
+    
+    if not Settings.ESP then 
+        for _, gui in pairs(ESPElements) do 
+            for _, v in pairs(gui) do v.Visible = false end
+        end 
+    end
+    return Settings.ESP
+end)
+
+createButton("AIMLOCK: OFF", UDim2.new(0.05, 0, 0.18, 0), function()
+    Settings.Aimlock = not Settings.Aimlock
+    if not Settings.Aimlock then CurrentTarget = nil end
+    return Settings.Aimlock
+end)
+
+-- NOME ALTERADO AQUI (AIM FOV)
+createButton("AIM FOV: OFF", UDim2.new(0.05, 0, 0.26, 0), function()
+    Settings.ShowFOV = not Settings.ShowFOV
+    FOVCircle.Visible = Settings.ShowFOV
+    return Settings.ShowFOV
+end)
+
+createButton("SUAVE AIM: ON", UDim2.new(0.05, 0, 0.34, 0), function()
+    Settings.SmoothAim = not Settings.SmoothAim
+    return Settings.SmoothAim
+end)
+
+createButton("AWP STATE: OFF", UDim2.new(0.05, 0, 0.42, 0), function()
+    Settings.AWPState = not Settings.AWPState
+    CrosshairDot.Visible = Settings.AWPState
+    return Settings.AWPState
+end)
+
+createButton("USAR RADIUS SENSI: OFF", UDim2.new(0.05, 0, 0.50, 0), function()
+    Settings.UseRadiusSensi = not Settings.UseRadiusSensi
+    if not Settings.UseRadiusSensi then
+        UserInputService.MouseDeltaSensitivity = OriginalMouseSensi
+    end
+    return Settings.UseRadiusSensi
+end)
+
+createButton("NO RECOIL: OFF", UDim2.new(0.05, 0, 0.58, 0), function()
+    Settings.NoRecoilSpread = not Settings.NoRecoilSpread
+    return Settings.NoRecoilSpread
+end)
+
+-- >>> NOVO BOTÃO TEAM CHECK LIST <<<
+local teamCheckBtn = Instance.new("TextButton")
+teamCheckBtn.Parent = MainFrame
+teamCheckBtn.Size = UDim2.new(0.9, 0, 0, 30)
+teamCheckBtn.Position = UDim2.new(0.05, 0, 0.65, 0) -- Ajuste de posição
+teamCheckBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+teamCheckBtn.Text = "TEAM CHECK LIST >"
+teamCheckBtn.TextColor3 = Color3.fromRGB(255, 255, 0)
+teamCheckBtn.Font = Enum.Font.SourceSansBold
+teamCheckBtn.TextSize = 16
+teamCheckBtn.MouseButton1Click:Connect(function()
+    TeamListFrame.Visible = not TeamListFrame.Visible
+    if TeamListFrame.Visible then
+        UpdateTeamList()
+    end
+end)
+
+-- Ajustando posições dos sliders para baixo por causa do novo botão
+createLabelInput("Tamanho FOV (Área):", Settings.FOVSize, 0.72, function(n)
+    Settings.FOVSize = n
+    FOVCircle.Size = UDim2.fromOffset(Settings.FOVSize * 2, Settings.FOVSize * 2)
+end)
+
+createLabelInput("SMOOTHNESS AIM:", Settings.SmoothnessValue, 0.81, function(n)
+    if n > 1 then n = 1 end
+    if n < 0.01 then n = 0.01 end
+    Settings.SmoothnessValue = n
+end)
+
+createLabelInput("Radius Sensi (Velocidade):", Settings.RadiusSensi, 0.90, function(n)
+    Settings.RadiusSensi = n
+end)
+
+
+-- // 2. LÓGICA NO RECOIL
+local function ZeroOutValues(descendant)
+    local name = descendant.Name:lower()
+    if descendant:IsA("NumberValue") or descendant:IsA("IntValue") or descendant:IsA("DoubleConstrainedValue") then
+        if name:find("recoil") or name:find("kick") or name:find("spread") or name:find("deviation") or name:find("bloom") then
+            if not name:find("min") and not name:find("max") and not name:find("recovery") then
+                descendant.Value = 0
+            end
+        end
+    end
+    if descendant:IsA("Vector3Value") and (name:find("recoil") or name:find("kick")) then
+        descendant.Value = Vector3.new(0, 0, 0)
+    end
+end
+
+local function ModifyModule(module)
+    local success, config = pcall(require, module)
+    if success and type(config) == "table" then
+        local keysToZero = {
+            "Recoil", "RecoilMin", "RecoilMax", "MaxRecoil",
+            "Spread", "MinSpread", "MaxSpread", "SpreadX", "SpreadY",
+            "KickUp", "KickDown", "KickSideways", 
+            "CameraShake", "FireDelay"
+        }
+        for _, key in pairs(keysToZero) do
+            if config[key] then config[key] = 0 end
+        end
+        if config.RecoilInfo then
+            for k, v in pairs(config.RecoilInfo) do if type(v) == "number" then config.RecoilInfo[k] = 0 end end
+        end
+    end
+end
+
+local function ApplyNoRecoilAndSpread()
+    if not Settings.NoRecoilSpread then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+
+    local tool = char:FindFirstChildWhichIsA("Tool")
+    if tool then
+        for _, v in pairs(tool:GetDescendants()) do
+            ZeroOutValues(v)
+            if v:IsA("ModuleScript") and (v.Name:lower():find("setting") or v.Name:lower():find("config") or v.Name == "GunStates") then
+                ModifyModule(v)
+            end
+        end
+    end
+end
+
+if LocalPlayer.Character then
+    LocalPlayer.Character.ChildAdded:Connect(function(child)
+        if child:IsA("Tool") and Settings.NoRecoilSpread then
+            task.wait(0.1)
+            ApplyNoRecoilAndSpread()
+        end
+    end)
+end
+LocalPlayer.CharacterAdded:Connect(function(char)
+    char.ChildAdded:Connect(function(child)
+        if child:IsA("Tool") and Settings.NoRecoilSpread then
+            task.wait(0.1)
+            ApplyNoRecoilAndSpread()
+        end
+    end)
+end)
+
+
+-- // 3. LÓGICA DE JOGO ATUALIZADA (TEAM CHECK LIST)
+local function IsTeammate(player)
+    -- Verifica Whitelist Manual (Team Check List)
+    if WhitelistedPlayers[player.Name] then return true end
+
+    -- Verifica Times do Jogo
+    if not Settings.TeamCheck then return false end
+    if player == LocalPlayer then return true end
+    if player.Team and LocalPlayer.Team and player.Team == LocalPlayer.Team then return true end
+    return false
+end
+
+local function IsVisible(targetPart, targetChar)
+    if not Settings.WallCheck then return true end
+    local origin = Camera.CFrame.Position
+    local direction = (targetPart.Position - origin)
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = {LocalPlayer.Character, Camera, ScreenGui}
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.IgnoreWater = true
+    local result = workspace:Raycast(origin, direction, params)
+    if result and result.Instance:IsDescendantOf(targetChar) then return true end
+    if result then return false end
+    return true
+end
+
+local function GetBestTarget()
+    local centerScreen = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local shortestDist = Settings.FOVSize
+    local bestTarget = nil
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and not IsTeammate(player) then
+            local char = player.Character
+            if char and char:FindFirstChild("Head") and char:FindFirstChild("Humanoid") and char.Humanoid.Health > 0 then
+                local head = char.Head
+                local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+                if onScreen then
+                    local dist = (Vector2.new(screenPos.X, screenPos.Y) - centerScreen).Magnitude
+                    if dist < shortestDist then
+                        if IsVisible(head, char) then
+                            shortestDist = dist
+                            bestTarget = head
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestTarget
+end
+
+-- // 4. ESP MELHORADO
+local function CreateCornerBox()
+    local container = Instance.new("Folder", ScreenGui)
+    
+    local function makeLine()
+        local l = Instance.new("Frame", container)
+        l.BorderSizePixel = 0
+        l.BackgroundColor3 = Settings.BoxColor
+        l.Visible = false
+        l.ZIndex = 3
+        local o = Instance.new("UIStroke", l)
+        o.Color = Color3.new(0,0,0)
+        o.Thickness = 1
+        return l
+    end
+
+    local TL1, TL2 = makeLine(), makeLine()
+    local TR1, TR2 = makeLine(), makeLine()
+    local BL1, BL2 = makeLine(), makeLine()
+    local BR1, BR2 = makeLine(), makeLine()
+    
+    local LineToPlayer = makeLine(); LineToPlayer.BackgroundColor3 = Color3.new(1,1,1); LineToPlayer.ZIndex=2
+    
+    local txt = Instance.new("TextLabel", container)
+    txt.BackgroundTransparency = 1
+    txt.TextColor3 = Settings.TextColor
+    txt.TextSize = 13
+    txt.Font = Enum.Font.GothamBold
+    txt.TextStrokeTransparency = 0.5 
+    txt.Visible = false
+    txt.ZIndex = 4
+
+    return {
+        Lines = {TL1, TL2, TR1, TR2, BL1, BL2, BR1, BR2},
+        Tracer = LineToPlayer,
+        Text = txt,
+        Folder = container
+    }
+end
+
+local function UpdateESP(player, elements)
+    local char = player.Character
+    local visible = false
+    
+    if Settings.ESP and char and char:FindFirstChild("HumanoidRootPart") and char.Humanoid.Health > 0 and not IsTeammate(player) then
+        local hrp = char.HumanoidRootPart
+        local vec, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+        
+        if onScreen then
+            visible = true
+            local dist = (Camera.CFrame.Position - hrp.Position).Magnitude
+            
+            local sX, sY = 2200/dist, 3200/dist
+            local posX, posY = vec.X - sX/2, vec.Y - sY/2
+            local lineSize = sX / 3 
+
+            for _, l in pairs(elements.Lines) do l.BackgroundColor3 = Settings.BoxColor end
+
+            elements.Lines[1].Size = UDim2.new(0, lineSize, 0, 1); elements.Lines[1].Position = UDim2.new(0, posX, 0, posY)
+            elements.Lines[2].Size = UDim2.new(0, 1, 0, lineSize); elements.Lines[2].Position = UDim2.new(0, posX, 0, posY)
+            elements.Lines[3].Size = UDim2.new(0, lineSize, 0, 1); elements.Lines[3].Position = UDim2.new(0, posX + sX - lineSize, 0, posY)
+            elements.Lines[4].Size = UDim2.new(0, 1, 0, lineSize); elements.Lines[4].Position = UDim2.new(0, posX + sX, 0, posY)
+            elements.Lines[5].Size = UDim2.new(0, lineSize, 0, 1); elements.Lines[5].Position = UDim2.new(0, posX, 0, posY + sY)
+            elements.Lines[6].Size = UDim2.new(0, 1, 0, lineSize); elements.Lines[6].Position = UDim2.new(0, posX, 0, posY + sY
